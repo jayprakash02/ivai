@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Voice to Text</title>
+    <title>Voice to AI Assistant</title>
     <style>
-        body { font-family: Arial; max-width: 600px; margin: 50px auto; padding: 20px; }
+        body { font-family: Arial; max-width: 700px; margin: 50px auto; padding: 20px; }
         .container { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
         .button { background: #007bff; color: white; padding: 15px 30px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; margin: 10px; }
         .button:disabled { background: #ccc; cursor: not-allowed; }
@@ -13,50 +13,71 @@
         .status { margin: 20px 0; padding: 10px; border-radius: 5px; text-align: center; }
         .recording { background: #fff3cd; border: 1px solid #ffeaa7; }
         .result { background: #d4edda; padding: 15px; border-radius: 5px; margin-top: 20px; }
+        .input-text { background: #e7f3ff; padding: 15px; border-radius: 5px; margin: 10px 0; }
+        .ai-response { background: #f8f9fa; padding: 15px; border-radius: 5px; margin: 10px 0; border-left: 4px solid #007bff; }
         .error { background: #f8d7da; padding: 15px; border-radius: 5px; }
         .info { background: #e7f3ff; padding: 15px; border-radius: 5px; margin: 10px 0; }
         .audio-level { height: 20px; background: #f0f0f0; border-radius: 10px; margin: 10px 0; overflow: hidden; }
         .audio-level-fill { height: 100%; background: #007bff; width: 0%; transition: width 0.1s; }
+        .thinking { background: #fff3cd; padding: 10px; border-radius: 5px; margin: 10px 0; font-style: italic; }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>🎤 Voice to Text</h1>
-        
+        <h1>🎤 Voice AI Assistant</h1>
         <div class="info">
-            <strong>Instructions:</strong> 
+            <strong>Instructions:</strong>
             <ol>
                 <li>Click <strong>Start Recording</strong></li>
-                <li>Speak into your microphone</li>
+                <li>Speak your question or message</li>
                 <li>Click <strong>Stop Recording</strong> when done</li>
-                <li>Wait for text conversion</li>
+                <li>Get AI response from the model</li>
             </ol>
         </div>
-        
         <div style="text-align: center;">
             <button id="startBtn" class="button">🎤 Start Recording</button>
             <button id="stopBtn" class="button stop" disabled>⏹️ Stop Recording</button>
         </div>
-        
         <div class="audio-level">
             <div id="audioLevel" class="audio-level-fill"></div>
         </div>
-        
         <div id="status" class="status">Ready to record</div>
-        <div id="result"></div>
+        
+        <!-- Results Container -->
+        <div id="results" style="display: none;">
+            <div id="inputSection" class="input-text">
+                <h3>🎯 You Said:</h3>
+                <p id="inputText"></p>
+            </div>
+            <div id="thinkingSection" class="thinking" style="display: none;">
+                <h3>🤔 AI Thinking:</h3>
+                <p id="thinkingText"></p>
+            </div>
+            <div id="responseSection" class="ai-response">
+                <h3>🤖 AI Response:</h3>
+                <p id="responseText"></p>
+            </div>
+        </div>
+        
+        <div id="errorContainer"></div>
         <div id="debug" style="font-size: 12px; color: #666; margin-top: 20px;"></div>
     </div>
-
     <script>
         let mediaRecorder;
         let audioChunks = [];
         let audioContext;
         let analyser;
-        
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
         const statusDiv = document.getElementById('status');
-        const resultDiv = document.getElementById('result');
+        const resultsDiv = document.getElementById('results');
+        const inputSection = document.getElementById('inputSection');
+        const thinkingSection = document.getElementById('thinkingSection');
+        const responseSection = document.getElementById('responseSection');
+        const inputText = document.getElementById('inputText');
+        const thinkingText = document.getElementById('thinkingText');
+        const responseText = document.getElementById('responseText');
+        const errorContainer = document.getElementById('errorContainer');
         const debugDiv = document.getElementById('debug');
         const audioLevel = document.getElementById('audioLevel');
 
@@ -65,24 +86,55 @@
             debugDiv.scrollTop = debugDiv.scrollHeight;
         }
 
+        function showError(message) {
+            errorContainer.innerHTML = `
+                <div class="error">
+                    <h3>❌ Error:</h3>
+                    <p>${message}</p>
+                </div>
+            `;
+        }
+
+        function clearResults() {
+            resultsDiv.style.display = 'none';
+            thinkingSection.style.display = 'none';
+            errorContainer.innerHTML = '';
+        }
+
+        function showResults(data) {
+            // Show input text
+            inputText.textContent = data.input_text || 'No text recognized';
+            
+            // Show thinking content if available
+            if (data.thinking_process && data.thinking_process.trim()) {
+                thinkingText.textContent = data.thinking_process;
+                thinkingSection.style.display = 'block';
+            } else {
+                thinkingSection.style.display = 'none';
+            }
+            
+            // Show AI response
+            responseText.textContent = data.model_response || 'No response generated';
+            
+            // Show results container
+            resultsDiv.style.display = 'block';
+        }
+
         // Function to encode audio as WAV
         function encodeWAV(samples) {
             const buffer = new ArrayBuffer(44 + samples.length * 2);
             const view = new DataView(buffer);
-
             const writeString = (offset, string) => {
                 for (let i = 0; i < string.length; i++) {
                     view.setUint8(offset + i, string.charCodeAt(i));
                 }
             };
-
             const floatTo16BitPCM = (output, offset, input) => {
                 for (let i = 0; i < input.length; i++, offset += 2) {
                     const s = Math.max(-1, Math.min(1, input[i]));
                     output.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
                 }
             };
-
             writeString(0, 'RIFF');
             view.setUint32(4, 36 + samples.length * 2, true);
             writeString(8, 'WAVE');
@@ -97,7 +149,6 @@
             writeString(36, 'data');
             view.setUint32(40, samples.length * 2, true);
             floatTo16BitPCM(new DataView(buffer, 44), 0, samples);
-
             return buffer;
         }
 
@@ -106,32 +157,30 @@
                 updateDebug("Starting recording...");
                 statusDiv.textContent = "🎤 Starting microphone...";
                 statusDiv.className = 'status recording';
+                clearResults();
                 
                 // Get microphone access
-                const stream = await navigator.mediaDevices.getUserMedia({ 
+                const stream = await navigator.mediaDevices.getUserMedia({
                     audio: {
                         echoCancellation: true,
                         noiseSuppression: true,
                         sampleRate: 16000,
                         channelCount: 1
-                    } 
+                    }
                 });
-                
                 updateDebug("Microphone access granted");
-
+                
                 // Set up audio processing for WAV
                 audioContext = new (window.AudioContext || window.webkitAudioContext)({
                     sampleRate: 16000
                 });
                 const source = audioContext.createMediaStreamSource(stream);
                 const processor = audioContext.createScriptProcessor(4096, 1, 1);
-                
                 let audioData = [];
                 
                 processor.onaudioprocess = (e) => {
                     const input = e.inputBuffer.getChannelData(0);
                     audioData.push(new Float32Array(input));
-                    
                     // Visualize audio level
                     const values = input.reduce((a, b) => a + Math.abs(b), 0) / input.length;
                     audioLevel.style.width = (values * 1000) + '%';
@@ -152,20 +201,15 @@
                 
             } catch (error) {
                 updateDebug(`Start error: ${error.message}`);
-                resultDiv.innerHTML = `
-                    <div class="error">
-                        <h3>❌ Error:</h3>
-                        <p>${error.message}</p>
-                    </div>
-                `;
+                showError(`Failed to start recording: ${error.message}`);
                 statusDiv.textContent = "❌ Failed to start recording";
             }
         });
-        
+
         stopBtn.addEventListener('click', () => {
             if (window.currentStream) {
                 updateDebug("Stop button clicked, processing WAV audio...");
-                statusDiv.textContent = "🔄 Processing audio...";
+                statusDiv.textContent = "🔄 Processing audio with AI...";
                 
                 // Stop all tracks
                 window.currentStream.getTracks().forEach(track => track.stop());
@@ -179,7 +223,6 @@
                 const combinedLength = window.audioData.reduce((sum, arr) => sum + arr.length, 0);
                 const combined = new Float32Array(combinedLength);
                 let offset = 0;
-                
                 for (const chunk of window.audioData) {
                     combined.set(chunk, offset);
                     offset += chunk.length;
@@ -190,7 +233,6 @@
                 // Encode as WAV
                 const wavBuffer = encodeWAV(combined);
                 const wavBlob = new Blob([wavBuffer], { type: 'audio/wav' });
-                
                 updateDebug(`Created WAV blob: ${wavBlob.size} bytes`);
                 
                 // Send to server
@@ -206,26 +248,16 @@
                     updateDebug(`Server response: ${JSON.stringify(data)}`);
                     
                     if (data.status === 'success') {
-                        resultDiv.innerHTML = `
-                            <div class="result">
-                                <h3>📝 Converted Text:</h3>
-                                <p><strong>"${data.text}"</strong></p>
-                            </div>
-                        `;
-                        statusDiv.textContent = "✅ Conversion successful!";
+                        showResults(data);
+                        statusDiv.textContent = "✅ AI response generated successfully!";
                         statusDiv.className = 'status';
                     } else {
-                        throw new Error(data.detail || data.error || 'Conversion failed');
+                        throw new Error(data.detail || data.error || 'Processing failed');
                     }
                 })
                 .catch(error => {
                     updateDebug(`Processing error: ${error.message}`);
-                    resultDiv.innerHTML = `
-                        <div class="error">
-                            <h3>❌ Processing Error:</h3>
-                            <p>${error.message}</p>
-                        </div>
-                    `;
+                    showError(`Processing failed: ${error.message}`);
                     statusDiv.textContent = "❌ Processing failed";
                 });
                 
